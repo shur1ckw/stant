@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>СЕЛА-ДАЛА — Стант</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { width:100%; height:100%; overflow:hidden; position:fixed;
+    background:#1a2233; touch-action:none; user-select:none; -webkit-user-select:none;
+    font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif; }
+  #game { position:fixed; inset:0; width:100%; height:100%; display:block; }
+
+  .hud { position:fixed; top:calc(env(safe-area-inset-top, 0px) + 12px); z-index:5;
+    color:#fff; font-weight:800; pointer-events:none; text-shadow:0 2px 6px rgba(0,0,0,.6); }
+  #score { left:50%; transform:translateX(-50%); font-size:34px; letter-spacing:1px; }
+  #record { left:14px; font-size:14px; color:#ffd54d; }
+  #combo  { right:14px; font-size:20px; color:#ff7a3d; opacity:0; transition:opacity .25s; }
+  #combo.on { opacity:1; }
+
+  .btn { position:fixed; bottom:calc(env(safe-area-inset-bottom, 0px) + 20px); z-index:10;
+    width:36vw; max-width:190px; height:96px; border-radius:12px;
+    background:rgba(255,255,255,.13); border:2px solid rgba(255,255,255,.35);
+    color:#fff; font-size:22px; font-weight:900; letter-spacing:2px;
+    display:flex; align-items:center; justify-content:center; user-select:none; touch-action:none;
+    transition:background .12s, border-color .12s, transform .08s; }
+  .btn:active, .btn.on { background:rgba(255,213,77,.55); border-color:#ffd54d; transform:scale(.97); }
+  #btnWheelie { left:calc(env(safe-area-inset-left, 0px) + 16px); }
+  #btnBrake   { right:calc(env(safe-area-inset-right, 0px) + 16px); }
+
+  .overlay { position:fixed; inset:0; z-index:20; display:none; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; color:#fff;
+    background:rgba(16,20,32,.82); backdrop-filter:blur(3px); padding:20px; }
+  .overlay.show { display:flex; }
+  .overlay h1 { font-size:min(11vw,56px); font-weight:900; letter-spacing:3px;
+    color:#ffd54d; text-shadow:0 3px 0 #b3541e, 0 6px 18px rgba(0,0,0,.7); }
+  .overlay .big { font-size:26px; font-weight:800; margin:10px 0 4px; }
+  .overlay .sub { font-size:16px; color:#cfd8ea; margin-top:14px; line-height:1.55; }
+  .overlay .hint { margin-top:26px; font-size:15px; color:#8fa3c8; animation:pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity:.35; } }
+  .tag { display:inline-block; margin-top:10px; font-size:12px; letter-spacing:1px;
+    color:#7f96bf; border:1px solid rgba(255,255,255,.18); border-radius:8px; padding:5px 12px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="record">РЕКОРД 0</div>
+<div class="hud" id="score">0</div>
+<div class="hud" id="combo">x1</div>
+
+<div class="btn" id="btnWheelie">ВИЛИ</div>
+<div class="btn" id="btnBrake">ТОРМОЗ</div>
+
+<div class="overlay show" id="startScreen">
+  <h1>СЕЛА-ДАЛА</h1>
+  <div class="big">СТАНТ-СИМУЛЯТОР ПИТБАЙКА</div>
+  <div class="sub">ВИЛИ слева — держи переднее колесо в небе,<br>
+  но не залипай, перевернёшься.<br>
+  ТОРМОЗ справа — чирк юзом, искры guaranteed.</div>
+  <div class="hint">ТАП ПО ЭКРАНУ — СТАРТ</div>
+  <div class="tag">TELEGRAM MINI APP</div>
+</div>
+
+<div class="overlay" id="crashScreen">
+  <h1>УЛЕТЕЛ!</h1>
+  <div class="big" id="crashScore">0</div>
+  <div class="sub" id="crashRecord">Рекорд: 0</div>
+  <div class="hint">ТАП ПО ЭКРАНУ — ЕЩЁ РАЗ</div>
+</div>
+
+<script>
+"use strict";
+/* ================= TELEGRAM MINI APP ================= */
+const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+
+function initTelegram(){
+  if (!tg) return;
+  try { tg.ready(); } catch(e){}
+  try { tg.expand(); } catch(e){}
+  try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch(e){}
+  try { if (tg.setHeaderColor) tg.setHeaderColor('#1a2233'); } catch(e){}
+  try { if (tg.setBackgroundColor) tg.setBackgroundColor('#1a2233'); } catch(e){}
+}
+function hapticImpact(style){
+  if (!tg || !tg.HapticFeedback) return;
+  try { tg.HapticFeedback.impactOccurred(style); } catch(e){}
+}
+function hapticNotify(type){
+  if (!tg || !tg.HapticFeedback) return;
+  try { tg.HapticFeedback.notificationOccurred(type); } catch(e){}
+}
+function localGet(){ try { return +localStorage.getItem('seladala_record') || 0; } catch(e){ return 0; } }
+function loadRecord(cb){
+  if (tg && tg.CloudStorage){
+    try {
+      tg.CloudStorage.getItem('seladala_record', (err, val) => {
+        const cloud = (!err && val && !isNaN(+val)) ? +val : 0;
+        cb(Math.max(cloud, localGet()));
+      });
+      return;
+    } catch(e){}
+  }
+  cb(localGet());
+}
+function saveRecord(rec){
+  try { localStorage.setItem('seladala_record', String(rec)); } catch(e){}
+  if (tg && tg.CloudStorage){
+    try { tg.CloudStorage.setItem('seladala_record', String(rec), ()=>{}); } catch(e){}
+  }
+}
+initTelegram();
+
+/* ================= CANVAS / VIEWPORT ================= */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let dpr = 1, cssW = 0, cssH = 0, scale = 1, LW = 0; // LW = логическая ширина
+
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cssW = window.innerWidth; cssH = window.innerHeight;
+  canvas.width  = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  scale = cssH / 400;
+  LW = cssW / scale;
+}
+window.addEventListener('resize', resize);
+try { if (tg && tg.onEvent) tg.onEvent('viewportChanged', resize); } catch(e){}
+resize();
+
+/* ================= INPUT ================= */
+const input = { wheelie:false, brake:false };
+function bindBtn(id, key){
+  const el = document.getElementById(id);
+  const on  = (e) => { e.preventDefault(); input[key] = true;  el.classList.add('on'); };
+  const off = (e) => { if (e) e.preventDefault(); input[key] = false; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off);
+  el.addEventListener('pointercancel', off);
+  el.addEventListener('pointerleave', off);
+}
+bindBtn('btnWheelie', 'wheelie');
+bindBtn('btnBrake',   'brake');
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyW' || e.code === 'ArrowUp')   input.wheelie = true;
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') input.brake = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyW' || e.code === 'ArrowUp')   input.wheelie = false;
+  if (e.code === 'KeyS' || e.code === 'ArrowDown') input.brake = false;
+});
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ================= GAME ================= */
+const GRAV = 0; // трасса ровная, вертикали нет — чистый стант
+let state = 'start';           // start | play | crash
+let worldX = 0;
+let speed = 250;               // лог. ед/с
+const GROUND = 330;            // лог. y земли
+const REAR_X = 0;              // рисуем в локальных координатах байка
+const WHEEL_R = 26;
+const WHEELBASE = 92;
+
+let angle = 0, angleVel = 0, holdTime = 0;
+let squat = 0;                 // приседание на тормозе 0..1
+let score = 0, combo = 1, comboTimer = 0, comboIdle = 0;
+let record = 0;
+let sparks = [], smoke = [], wheelRot = 0;
+
+const elScore = document.getElementById('score');
+const elRecord = document.getElementById('record');
+const elCombo = document.getElementById('combo');
+const startScreen = document.getElementById('startScreen');
+const crashScreen = document.getElementById('crashScreen');
+
+loadRecord((r) => { record = r; elRecord.textContent = 'РЕКОРД ' + Math.floor(r); });
+
+function setScore(v){ elScore.textContent = Math.floor(v); }
+function setCombo(v){
+  elCombo.textContent = 'x' + v;
+  elCombo.classList.toggle('on', v > 1);
+}
+
+function reset(){
+  worldX = 0; angle = 0; angleVel = 0; holdTime = 0; squat = 0;
+  score = 0; combo = 1; comboTimer = 0; comboIdle = 0;
+  sparks = []; smoke = [];
+  setScore(0); setCombo(1);
+}
+function startGame(){
+  reset();
+  state = 'play';
+  startScreen.classList.remove('show');
+  crashScreen.classList.remove('show');
+  hapticImpact('light');
+}
+function crash(){
+  if (state !== 'play') return;
+  state = 'crash';
+  hapticImpact('medium');
+  const s = Math.floor(score);
+  const isRec = s > Math.floor(record);
+  if (isRec){ record = s; saveRecord(s); elRecord.textContent = 'РЕКОРД ' + s; }
+  document.getElementById('crashScore').textContent = 'ОЧКИ: ' + s + (isRec ? '  🏆 НОВЫЙ РЕКОРД' : '');
+  document.getElementById('crashRecord').textContent = 'Рекорд: ' + Math.floor(record);
+  crashScreen.classList.add('show');
+  for (let i = 0; i < 40; i++){
+    sparks.push({ x: cssW/scale*0.3 + Math.random()*40 - 20, y: GROUND + Math.random()*6 - 14,
+      vx:(Math.random()-0.2)*160, vy:-Math.random()*130, life:0.5+Math.random()*0.4, c: Math.random()<.5?'#ffd54d':'#ff7a3d' });
+  }
+}
+
+canvas.addEventListener('pointerdown', () => {
+  if (state !== 'play') startGame();
+});
+
+/* ================= UPDATE ================= */
+function update(dt){
+  wheelRot += speed * dt / WHEEL_R;
+  worldX += speed * dt;
+
+  // частицы
+  for (const p of sparks){ p.life -= dt; p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 420*dt; }
+  sparks = sparks.filter(p => p.life > 0);
+  for (const p of smoke){ p.life -= dt; p.x += p.vx*dt; p.y += p.vy*dt; p.r += 14*dt; }
+  smoke = smoke.filter(p => p.life > 0);
+
+  if (state !== 'play') return;
+
+  // ---- вили: пружина + демпфер. Чем дольше держишь, тем выше опасная зона
+  let target;
+  if (input.wheelie){
+    holdTime += dt;
+    target = Math.min(1.25 + holdTime * 0.32, 1.7);
+  } else {
+    holdTime = 0;
+    target = 0;
+  }
+  angleVel += (target - angle) * 5.0 * dt;
+  angleVel *= Math.max(0, 1 - 4.2 * dt);
+  angle += angleVel * dt;
+  if (angle > 1.42) { crash(); return; }
+
+  // ---- тормоз / чирк
+  const chirkActive = input.brake && angle < 0.5;
+  if (input.brake){
+    squat = Math.min(1, squat + 5 * dt);
+    if (angle > 0.05) angleVel -= 2.6 * dt; // тормоз прижимает нос вниз
+    if (chirkActive){
+      score += 80 * combo * dt;
+      // искры из-под заднего колеса — поток, не пачки
+      const n = Math.floor(60 * dt + Math.random());
+      for (let i = 0; i < n; i++){
+        sparks.push({ x: cssW/scale*0.3 + Math.random()*6, y: GROUND - Math.random()*4,
+          vx: -(120 + Math.random()*180), vy: -Math.random()*90,
+          life: 0.25 + Math.random()*0.3,
+          c: Math.random() < 0.55 ? '#ffd54d' : (Math.random() < 0.5 ? '#ff7a3d' : '#fff2b0') });
+      }
+      if (Math.random() < 8*dt) hapticImpact('light');
+    }
+  } else {
+    squat = Math.max(0, squat - 5 * dt);
+  }
+
+  // ---- очки за вили
+  if (angle > 0.25 && angle <= 1.38) score += 60 * combo * dt;
+
+  // ---- комбо
+  const tricking = angle > 0.25 || chirkActive;
+  if (tricking){
+    comboIdle = 0;
+    comboTimer += dt;
+    if (comboTimer > 3.5 && combo < 5){ combo++; comboTimer = 0; setCombo(combo); hapticNotify('success'); }
+  } else {
+    comboIdle += dt;
+    if (comboIdle > 1.5){ combo = 1; comboTimer = 0; setCombo(1); }
+  }
+  setScore(score);
+}
+
+/* ================= DRAW ================= */
+function drawSky(){
+  const g = ctx.createLinearGradient(0, 0, 0, GROUND * scale);
+  g.addColorStop(0, '#1a2233');
+  g.addColorStop(0.6, '#2b3a5c');
+  g.addColorStop(1, '#4a5a7d');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, cssW, GROUND * scale);
+  // облака
+  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  for (let i = 0; i < 4; i++){
+    const cx = ((i*270 - worldX*0.12) % (LW + 300) + LW + 300) % (LW + 300) - 150;
+    const cy = 50 + (i % 3) * 38;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 60, 16, 0, 0, Math.PI*2);
+    ctx.ellipse(cx + 35, cy - 10, 40, 13, 0, 0, Math.PI*2);
+    ctx.fill();
+  }
+  // холмы
+  ctx.fillStyle = 'rgba(20,28,48,0.9)';
+  ctx.beginPath();
+  ctx.moveTo(0, GROUND);
+  for (let x = 0; x <= LW + 60; x += 30){
+    const wx = x + worldX * 0.25;
+    ctx.lineTo(x, GROUND - 34 - 26 * Math.sin(wx * 0.004) - 14 * Math.sin(wx * 0.011));
+  }
+  ctx.lineTo(LW, GROUND);
+  ctx.closePath();
+  ctx.fill();
+}
+function drawRoad(){
+  ctx.fillStyle = '#3a3f4c';
+  ctx.fillRect(0, GROUND * scale, cssW, cssH);
+  ctx.fillStyle = '#4b5162';
+  ctx.fillRect(0, GROUND * scale, cssW, 4 * scale);
+  // разметка
+  ctx.fillStyle = 'rgba(255,213,77,0.75)';
+  const dash = 46, gap = 40, off = worldX % (dash + gap);
+  for (let x = -off; x < LW; x += dash + gap){
+    ctx.fillRect(x * scale, (GROUND + 26) * scale, dash * scale, 5 * scale);
+  }
+}
+function drawSparksSmoke(){
+  for (const p of sparks){
+    ctx.globalAlpha = Math.min(1, p.life * 3);
+    ctx.fillStyle = p.c;
+    ctx.fillRect(p.x * scale - 1.5, p.y * scale, 3.2 * scale, 2.4 * scale);
+  }
+  for (const p of smoke){
+    ctx.globalAlpha = Math.max(0, p.life) * 0.25;
+    ctx.fillStyle = '#9aa4b8';
+    ctx.beginPath();
+    ctx.arc(p.x * scale, p.y * scale, p.r * scale, 0, Math.PI*2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawBike(){
+  const rx = LW * 0.3;
+  ctx.save();
+  ctx.translate(rx * scale, GROUND * scale);
+  ctx.scale(scale, scale);
+  ctx.rotate(-angle);
+
+  const s = 1; // логическая единица
+
+  // заднее колесо
+  drawWheel(0, -WHEEL_R);
+  // переднее колесо
+  drawWheel(WHEELBASE, -WHEEL_R - 6);
+
+  // рама
+  ctx.strokeStyle = '#ff7a3d'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(4, -WHEEL_R + 4);
+  ctx.lineTo(46, -52);
+  ctx.lineTo(WHEELBASE - 10, -WHEEL_R - 8);
+  ctx.stroke();
+
+  // мотор с рёбрами охлаждения
+  ctx.fillStyle = '#2c3444';
+  ctx.fillRect(28, -56, 34, 26);
+  ctx.strokeStyle = '#46516b'; ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i++){
+    ctx.beginPath(); ctx.moveTo(30 + i*6.5, -56); ctx.lineTo(30 + i*6.5, -36); ctx.stroke();
+  }
+  // выхлопная труба вверх
+  ctx.strokeStyle = '#8a93a8'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(56, -56); ctx.quadraticCurveTo(66, -76, 62, -92); ctx.stroke();
+
+  // бак жёлтый с надписью СЕЛА-ДАЛА
+  ctx.save();
+  ctx.translate(38, -66);
+  ctx.rotate(-0.12);
+  ctx.fillStyle = '#ffd54d';
+  roundRect(-16, -11, 40, 22, 7);
+  ctx.fill();
+  ctx.fillStyle = '#1a2233';
+  ctx.font = 'bold 9px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('СЕЛА-ДАЛА', 4, 4);
+  ctx.restore();
+
+  // переднее крыло (высокое — фирменная фишка питбайка)
+  ctx.fillStyle = '#ff7a3d';
+  ctx.beginPath();
+  ctx.moveTo(WHEELBASE - 26, -WHEEL_R - 22);
+  ctx.quadraticCurveTo(WHEELBASE - 2, -WHEEL_R - 44, WHEELBASE + 24, -WHEEL_R - 26);
+  ctx.quadraticCurveTo(WHEELBASE, -WHEEL_R - 34, WHEELBASE - 26, -WHEEL_R - 22);
+  ctx.fill();
+
+  // руль
+  ctx.strokeStyle = '#cfd6e4'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(74, -58); ctx.lineTo(88, -88); ctx.stroke();
+
+  // райдер (стоит в атаке на подножках)
+  const lean = -angle * 0.35;
+  const crouch = squat * 6;
+  ctx.save();
+  ctx.translate(46, -58);
+  ctx.rotate(lean);
+  // ноги к подножкам
+  ctx.strokeStyle = '#3d4f75'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(2, 8); ctx.lineTo(-6, 26 - crouch*0.5); ctx.stroke();
+  // корпус
+  ctx.strokeStyle = '#ffd54d'; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.moveTo(0, 10 - crouch); ctx.lineTo(-8, -26 - crouch); ctx.stroke();
+  // рука к рулю
+  ctx.strokeStyle = '#3d4f75'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(-6, -22 - crouch); ctx.lineTo(40, -32 + crouch*0.3); ctx.stroke();
+  // рука с бутылкой газявы
+  ctx.beginPath(); ctx.moveTo(-7, -20 - crouch); ctx.lineTo(-22, -6 - crouch); ctx.stroke();
+  ctx.fillStyle = '#4dff88';
+  ctx.fillRect(-28, -14 - crouch, 9, 16);
+  ctx.fillStyle = '#1a2233'; ctx.fillRect(-26, -17 - crouch, 5, 4);
+  // шлем
+  ctx.fillStyle = '#ff7a3d';
+  ctx.beginPath(); ctx.arc(-11, -38 - crouch, 11, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#2b3a5c';
+  ctx.beginPath(); ctx.arc(-8, -38 - crouch, 6.5, -0.7, 0.9); ctx.fill();
+  // выставленная нога на тормозе (чирк)
+  if (squat > 0.4){
+    ctx.strokeStyle = '#3d4f75'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(2, 8); ctx.lineTo(30, 6); ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.restore();
+
+  // дым из глушителя при чирке
+  if (input.brake && state === 'play' && Math.random() < 0.35){
+    smoke.push({ x: rx + 60, y: GROUND - 95, vx: -30 - Math.random()*40, vy: -20 - Math.random()*25,
+      r: 5 + Math.random()*5, life: 0.7 + Math.random()*0.5 });
+  }
+}
+function drawWheel(cx, cy){
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(wheelRot);
+  ctx.fillStyle = '#161a24';
+  ctx.beginPath(); ctx.arc(0, 0, WHEEL_R, 0, Math.PI*2); ctx.fill();
+  // шипы
+  ctx.strokeStyle = '#161a24'; ctx.lineWidth = 3;
+  for (let i = 0; i < 10; i++){
+    const a = i * Math.PI / 5;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a)*(WHEEL_R-1), Math.sin(a)*(WHEEL_R-1));
+    ctx.lineTo(Math.cos(a)*(WHEEL_R+4), Math.sin(a)*(WHEEL_R+4));
+    ctx.stroke();
+  }
+  // спицы
+  ctx.strokeStyle = '#9aa4b8'; ctx.lineWidth = 1.4;
+  for (let i = 0; i < 6; i++){
+    const a = i * Math.PI / 3;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a)*4, Math.sin(a)*4);
+    ctx.lineTo(Math.cos(a)*(WHEEL_R-5), Math.sin(a)*(WHEEL_R-5));
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#4b5162';
+  ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* ================= LOOP ================= */
+let last = performance.now();
+function loop(now){
+  let dt = (now - last) / 1000;
+  last = now;
+  dt = Math.min(dt, 0.05);
+
+  update(dt);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawSky();
+  drawRoad();
+  drawBike();
+  drawSparksSmoke();
+
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

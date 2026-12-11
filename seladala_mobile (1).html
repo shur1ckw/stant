@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>СЕЛА-ДАЛА</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;-webkit-user-select:none;user-select:none;}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;}
+  .btn{
+    position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));
+    width:26vw;min-width:120px;height:13vh;min-height:64px;max-height:110px;
+    border:3px solid rgba(255,255,255,.75);border-radius:12px;
+    background:rgba(0,0,0,.38);color:#fff;
+    font-family:Arial,Helvetica,sans-serif;font-weight:900;font-size:clamp(18px,4.5vw,30px);
+    letter-spacing:.06em;display:flex;align-items:center;justify-content:center;
+    -webkit-tap-highlight-color:transparent;cursor:pointer;z-index:10;
+  }
+  #btnWheelie{left:calc(16px + env(safe-area-inset-left));}
+  #btnBrake{right:calc(16px + env(safe-area-inset-right));}
+  .btn.on{background:rgba(255,190,0,.55);border-color:#ffcc00;transform:scale(.97);}
+  #rotate{position:fixed;inset:0;background:#0d0d12;color:#fff;z-index:50;
+    display:none;align-items:center;justify-content:center;text-align:center;
+    font-family:Arial,sans-serif;font-size:22px;font-weight:700;line-height:1.5;}
+  @media (orientation:portrait){#rotate{display:flex;}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="btn" id="btnWheelie">ВИЛИ</div>
+<div class="btn" id="btnBrake">ТОРМОЗ</div>
+<div id="rotate">ПОВЕРНИ ТЕЛЕФОН<br>БОКОМ 📱↔️</div>
+<script>
+(function(){
+"use strict";
+const cv=document.getElementById('game'),ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);W=window.innerWidth;H=window.innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);}
+window.addEventListener('resize',resize);resize();
+
+const btnW=document.getElementById('btnWheelie'),btnB=document.getElementById('btnBrake');
+let wheelieHeld=false,brakeHeld=false;
+function bind(el,set){
+  const on=e=>{e.preventDefault();set(true);el.classList.add('on');};
+  const off=e=>{e.preventDefault();set(false);el.classList.remove('on');};
+  el.addEventListener('pointerdown',on);el.addEventListener('pointerup',off);
+  el.addEventListener('pointercancel',off);el.addEventListener('pointerleave',off);
+}
+bind(btnW,v=>wheelieHeld=v);bind(btnB,v=>brakeHeld=v);
+window.addEventListener('keydown',e=>{if(e.code==='KeyW'||e.code==='ArrowUp')wheelieHeld=true;if(e.code==='KeyS'||e.code==='ArrowDown')brakeHeld=true;if(e.code==='Space')tapAction();});
+window.addEventListener('keyup',e=>{if(e.code==='KeyW'||e.code==='ArrowUp')wheelieHeld=false;if(e.code==='KeyS'||e.code==='ArrowDown')brakeHeld=false;});
+window.addEventListener('pointerdown',e=>{if(e.target===cv)tapAction();});
+
+let state='menu',t=0,dist=0,speed=340,score=0,best=+(localStorage.getItem('seladala_record')||0);
+let wheelieAngle=0,wheelieVel=0,skid=0,combo=1,comboTime=0,comboIdle=0;
+let sparks=[],smoke=[],crashRot=0,crashVy=0,crashY=0,shake=0;
+const GROUND_K=0.74;
+function groundY(){return H*GROUND_K;}
+
+function reset(){
+  state='play';t=0;dist=0;speed=340;score=0;wheelieAngle=0;wheelieVel=0;skid=0;combo=1;comboTime=0;comboIdle=0;
+  sparks=[];smoke=[];crashRot=0;crashVy=0;shake=0;
+}
+function tapAction(){if(state==='menu'||state==='crash')reset();}
+
+function crash(){
+  if(state!=='play')return;
+  state='crash';shake=14;crashVy=-520;crashRot=wheelieAngle>0?0.8:-0.4;
+  if(score>best){best=Math.floor(score);localStorage.setItem('seladala_record',best);}
+}
+
+function update(dt){
+  if(state!=='play')return;
+  t+=dt;
+  speed=Math.min(640,340+t*7);
+  // --- вили: пружина с демпфером ---
+  const target=wheelieHeld?62:0;
+  wheelieVel+=((target-wheelieAngle)*26-wheelieVel*5.2)*dt;
+  wheelieAngle+=wheelieVel*dt;
+  if(wheelieAngle>80){crash();return;}
+  if(wheelieAngle<0){wheelieAngle=0;wheelieVel=Math.max(0,wheelieVel);}
+  // --- тормоз (чирк) ---
+  skid+=((brakeHeld?1:0)-skid)*9*dt;
+  // очки и комбо
+  const onWheel=wheelieAngle>14,onSkid=skid>0.4;
+  if(onWheel||onSkid){comboTime+=dt;comboIdle=0;combo=Math.min(5,1+Math.floor(comboTime/3));}
+  else{comboIdle+=dt;if(comboIdle>1.2){comboTime=0;combo=1;}}
+  if(onWheel)score+=dt*55*combo;
+  if(onSkid)score+=dt*85*combo;
+  dist+=speed*(1-skid*0.35)*dt;
+  // искры
+  if(onSkid){
+    for(let i=0;i<4;i++)sparks.push({x:W*0.42+Math.random()*30,y:groundY()-2,vx:-speed*(0.5+Math.random()*0.7),vy:-40-Math.random()*130,life:0.25+Math.random()*0.3});
+  }
+  // дым на чирке
+  if(onSkid&&Math.random()<0.5)smoke.push({x:W*0.42,y:groundY()-8,r:4+Math.random()*6,life:0.6});
+  shake=Math.max(0,shake-dt*20);
+  // частицы
+  for(const s of sparks){s.life-=dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.vy+=760*dt;}
+  sparks=sparks.filter(s=>s.life>0&&s.y<groundY()+8);
+  for(const s of smoke){s.life-=dt;s.x-=speed*0.3*dt;s.r+=12*dt;}
+  smoke=smoke.filter(s=>s.life>0);
+}
+
+// ---------- отрисовка ----------
+function drawBG(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#1a2a52');g.addColorStop(0.55,'#7c5a9e');g.addColorStop(0.75,'#e8875a');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  // солнце
+  ctx.fillStyle='rgba(255,220,120,.9)';ctx.beginPath();ctx.arc(W*0.72,H*0.24,Math.min(W,H)*0.06,0,7);ctx.fill();
+  // холмы (параллакс)
+  const off1=dist*0.12,off2=dist*0.3;
+  ctx.fillStyle='rgba(40,30,70,.55)';
+  hillLayer(off1,H*0.52,110,0.9);
+  ctx.fillStyle='rgba(25,20,50,.75)';
+  hillLayer(off2,H*0.6,70,1.6);
+}
+function hillLayer(off,base,amp,freq){
+  ctx.beginPath();ctx.moveTo(0,H);
+  for(let x=0;x<=W+20;x+=20){
+    const y=base-Math.abs(Math.sin((x+off)*0.004*freq))*amp*0.6-Math.sin((x+off)*0.011*freq)*amp*0.25;
+    ctx.lineTo(x,y);
+  }
+  ctx.lineTo(W,H);ctx.closePath();ctx.fill();
+}
+function drawRoad(){
+  const gy=groundY();
+  ctx.fillStyle='#2c2c34';ctx.fillRect(0,gy,W,H-gy);
+  ctx.strokeStyle='rgba(255,255,255,.85)';ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(0,gy+6);ctx.lineTo(W,gy+6);ctx.stroke();
+  // разметка
+  ctx.fillStyle='rgba(255,255,255,.55)';
+  const seg=90,gap=70,period=seg+gap,off=dist%period;
+  for(let x=-off;x<W;x+=period)ctx.fillRect(x,gy+34,seg,6);
+}
+function drawBike(){
+  const gy=groundY(),bx=W*0.34;
+  ctx.save();
+  ctx.translate(bx,gy);
+  if(state==='crash'){ctx.translate(0,crashY);ctx.rotate(crashRot);}
+  else ctx.rotate(-wheelieAngle*Math.PI/180);
+  if(shake>0)ctx.translate((Math.random()-0.5)*shake,(Math.random()-0.5)*shake);
+  const R=30,L=104;
+  ctx.lineWidth=6;ctx.lineCap='round';
+  // колёса
+  const wheel=cx=>{
+    ctx.strokeStyle='#15151a';ctx.lineWidth=11;ctx.beginPath();ctx.arc(cx,-R,R,0,7);ctx.stroke();
+    ctx.strokeStyle='#888';ctx.lineWidth=2;
+    for(let i=0;i<7;i++){const a=i/7*Math.PI*2+dist*0.02;ctx.beginPath();ctx.moveTo(cx,-R);ctx.lineTo(cx+Math.cos(a)*R*0.9,-R+Math.sin(a)*R*0.9);ctx.stroke();}
+    ctx.fillStyle='#222';ctx.beginPath();ctx.arc(cx,-R,5,0,7);ctx.fill();
+  };
+  wheel(0);wheel(L);
+  // маятник и рама
+  ctx.strokeStyle='#e07820';ctx.lineWidth=7;
+  ctx.beginPath();ctx.moveTo(0,-R);ctx.lineTo(46,-R-34);ctx.lineTo(86,-R-38);ctx.stroke();
+  // мотор с рёбрами
+  ctx.fillStyle='#3a3a44';ctx.fillRect(30,-R-30,44,26);
+  ctx.strokeStyle='#565662';ctx.lineWidth=2;
+  for(let i=0;i<4;i++){ctx.beginPath();ctx.moveTo(33,-R-27+i*6);ctx.lineTo(71,-R-27+i*6);ctx.stroke();}
+  // выхлопная труба вверх
+  ctx.strokeStyle='#9aa0ad';ctx.lineWidth=6;
+  ctx.beginPath();ctx.moveTo(62,-R-28);ctx.quadraticCurveTo(78,-R-58,74,-R-72);ctx.stroke();
+  // бак жёлтый с надписью
+  ctx.fillStyle='#ffcf1f';ctx.beginPath();
+  ctx.moveTo(48,-R-32);ctx.quadraticCurveTo(74,-R-52,96,-R-40);ctx.lineTo(96,-R-28);ctx.lineTo(48,-R-26);ctx.closePath();ctx.fill();
+  ctx.save();ctx.translate(56,-R-31);ctx.rotate(0.04);
+  ctx.fillStyle='#222';ctx.font='bold 8px Arial';ctx.fillText('СЕЛА-ДАЛА',0,0);ctx.restore();
+  // высокое переднее крыло
+  ctx.strokeStyle='#e07820';ctx.lineWidth=5;
+  ctx.beginPath();ctx.arc(L+6,-R-6,R+10,Math.PI*1.05,Math.PI*1.55);ctx.stroke();
+  // вилка
+  ctx.strokeStyle='#c9cdd6';ctx.lineWidth=5;
+  ctx.beginPath();ctx.moveTo(L,-R);ctx.lineTo(L-14,-R-46);ctx.stroke();
+  // руль
+  ctx.strokeStyle='#333';ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(L-14,-R-46);ctx.lineTo(L-4,-R-56);ctx.stroke();
+  // ---------- райдер ----------
+  const lean=wheelieAngle*0.012+skid*0.06;
+  const hipX=52,hipY=-R-78;
+  ctx.save();ctx.translate(hipX,hipY);ctx.rotate(-lean);
+  // ноги к подножкам
+  ctx.strokeStyle='#2e4a8f';ctx.lineWidth=9;
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-4,34);ctx.lineTo(-14,62);ctx.stroke();
+  // корпус
+  ctx.strokeStyle='#2e4a8f';ctx.lineWidth=13;
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(28,-34);ctx.stroke();
+  // шлем
+  ctx.fillStyle='#d8dde6';ctx.beginPath();ctx.arc(34,-44,13,0,7);ctx.fill();
+  ctx.fillStyle='#222';ctx.fillRect(34,-49,12,7);
+  ctx.fillStyle='#c33';ctx.beginPath();ctx.arc(34,-57,4,0,7);ctx.fill();
+  // рука к рулю
+  ctx.strokeStyle='#2e4a8f';ctx.lineWidth=8;
+  const sx=30,sy=-36,ex=L-6-(hipX),ey=(-R-52)-(hipY);
+  ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.stroke();
+  ctx.fillStyle='#d8a077';ctx.beginPath();ctx.arc(ex,ey,4.5,0,7);ctx.fill();
+  // вторая рука — с бутылкой газявы
+  const bx2=12,by2=-30;
+  ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(bx2,by2);ctx.stroke();
+  ctx.fillStyle='#d8a077';ctx.beginPath();ctx.arc(bx2,by2,4.5,0,7);ctx.fill();
+  // бутылка газявы
+  ctx.save();ctx.translate(bx2,by2);ctx.rotate(-0.5+Math.sin(t*6)*0.08);
+  ctx.fillStyle='#7ecb2f';ctx.fillRect(-4,-26,9,24);
+  ctx.fillStyle='#d94b4b';ctx.fillRect(-3,-31,7,6);
+  ctx.fillStyle='rgba(255,255,255,.5)';ctx.fillRect(-2,-22,3,14);
+  ctx.restore();
+  ctx.restore();
+  ctx.restore();
+}
+function drawFX(){
+  for(const s of sparks){ctx.fillStyle='rgba(255,'+(140+Math.floor(100*s.life))+',40,'+Math.min(1,s.life*3)+')';ctx.fillRect(s.x,s.y,3,3);}
+  for(const s of smoke){ctx.fillStyle='rgba(200,200,205,'+(0.25*s.life)+')';ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.fill();}
+}
+function drawHUD(){
+  ctx.fillStyle='rgba(0,0,0,.45)';ctx.fillRect(10,10,230,64);
+  ctx.fillStyle='#fff';ctx.font='bold 24px Arial';
+  ctx.fillText('ОЧКИ: '+Math.floor(score),22,38);
+  ctx.fillStyle='#ffcf1f';ctx.font='bold 20px Arial';
+  ctx.fillText('КОМБО x'+combo+'   РЕКОРД: '+best,22,64);
+}
+function drawOverlay(){
+  if(state==='play')return;
+  ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(0,0,W,H);
+  ctx.textAlign='center';
+  ctx.fillStyle='#ffcf1f';ctx.font='bold '+Math.round(Math.min(W*0.11,72))+'px Arial';
+  ctx.fillText('СЕЛА-ДАЛА',W/2,H*0.34);
+  ctx.fillStyle='#fff';ctx.font='bold 22px Arial';
+  if(state==='crash'){
+    ctx.fillText('УЛЕТЕЛ!',W/2,H*0.46);
+    ctx.font='18px Arial';
+    ctx.fillText('Очки: '+Math.floor(score)+'   Рекорд: '+best,W/2,H*0.54);
+  }else{
+    ctx.font='18px Arial';
+    ctx.fillText('ЛЕВАЯ КНОПКА — ВИЛИ, ПРАВАЯ — ТОРМОЗ (ЧИРК)',W/2,H*0.46);
+    ctx.fillText('НА КЛАВИАТУРЕ: W — ВИЛИ, S — ТОРМОЗ',W/2,H*0.52);
+    ctx.fillText('РЕКОРД: '+best,W/2,H*0.58);
+  }
+  const p=0.5+0.5*Math.sin(t*4);
+  ctx.fillStyle='rgba(255,255,255,'+(0.5+0.5*p)+')';ctx.font='bold 20px Arial';
+  ctx.fillText('ТАП ПО ЭКРАНУ — СТАРТ',W/2,H*0.68);
+  ctx.textAlign='left';
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  if(state==='crash'){crashY+=crashVy*dt;crashVy+=1500*dt;crashRot+=3.2*dt;wheelieHeld=false;brakeHeld=false;btnW.classList.remove('on');btnB.classList.remove('on');}
+  update(dt);
+  ctx.clearRect(0,0,W,H);
+  drawBG();drawRoad();
+  // тень
+  ctx.fillStyle='rgba(0,0,0,.3)';ctx.beginPath();
+  ctx.ellipse(W*0.34+ (wheelieAngle*Math.PI/180)*22,groundY()+6,64,10,0,0,7);ctx.fill();
+  drawFX();drawBike();
+  if(state==='play')drawHUD();
+  drawOverlay();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
